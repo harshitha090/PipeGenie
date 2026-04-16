@@ -114,6 +114,26 @@ INFO:     Uvicorn running on http://0.0.0.0:8000
 
 📖 **API docs**: Open http://localhost:8000/docs
 
+### Optional: Observability with SigNoz
+
+PipeGenie now exports OpenTelemetry traces to SigNoz using OTLP.
+
+1. Start SigNoz locally (all-in-one stack):
+```powershell
+git clone https://github.com/SigNoz/signoz.git
+cd signoz/deploy
+docker compose up -d
+```
+2. Open SigNoz UI at `http://localhost:3301`.
+3. Keep these `.env` values in PipeGenie:
+```env
+OTEL_ENABLED=true
+OTEL_SERVICE_NAME=pipegenie-backend
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces
+OTEL_EXPORTER_OTLP_INSECURE=true
+```
+4. Run a simulation (`/simulate`) or fix preview and check traces for service `pipegenie-backend`.
+
 ---
 
 ## 🎨 Step 5 – Start the Frontend

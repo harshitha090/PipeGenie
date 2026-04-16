@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     # CORS
     FRONTEND_URL: str = "http://localhost:5173"
 
+    # Observability (SigNoz / OpenTelemetry)
+    OTEL_ENABLED: bool = True
+    OTEL_SERVICE_NAME: str = "pipegenie-backend"
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = "http://127.0.0.1:4318/v1/traces"
+    OTEL_EXPORTER_OTLP_INSECURE: bool = True
+    OTEL_RESOURCE_ATTRIBUTES: str = "service.namespace=pipegenie,deployment.environment=dev"
+
     class Config:
         env_file = ".env"
         extra = "ignore"

@@ -4,6 +4,7 @@ Agent Orchestrator – coordinates Diagnosis → Fixer → Guardian → Executor
 import logging
 import asyncio
 from datetime import datetime, timedelta, timezone
+from opentelemetry import trace
 
 from backend.agents.diagnosis_agent import DiagnosisAgent
 from backend.agents.fixer_agent import FixerAgent
@@ -17,6 +18,7 @@ from backend.agents.vector_store import VectorStore
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
+tracer = trace.get_tracer(__name__)
 
 
 class AgentOrchestrator:
@@ -57,93 +59,114 @@ class AgentOrchestrator:
         logger.info(f"[Orchestrator] Starting processing for event {event.event_id}")
 
         try:
-            # === STEP 1: DIAGNOSIS ===
-            event.status = PipelineStatus.DIAGNOSING
-            await self._append_timeline(
-                event,
-                "diagnosis_started",
-                "Diagnosis started",
-                details={"repo": event.repo_full_name, "branch": event.branch},
-            )
-            await event.save()
-            await self._broadcast("diagnosis_started", event)
+            with tracer.start_as_current_span("orchestrator.process_failure") as process_span:
+                process_span.set_attribute("pipegenie.event_id", event.event_id)
+                process_span.set_attribute("pipegenie.repo", event.repo_full_name)
+                process_span.set_attribute("pipegenie.branch", event.branch)
 
-            diagnosis = await self.diagnosis_agent.analyze(
-                event_id=str(event.id),
-                logs=event.raw_logs,
-                repo=event.repo_full_name,
-                branch=event.branch,
-                commit_message=event.commit_message
-            )
+                # === STEP 1: DIAGNOSIS ===
+                with tracer.start_as_current_span("orchestrator.diagnosis") as diagnosis_span:
+                    event.status = PipelineStatus.DIAGNOSING
+                    await self._append_timeline(
+                        event,
+                        "diagnosis_started",
+                        "Diagnosis started",
+                        details={"repo": event.repo_full_name, "branch": event.branch},
+                    )
+                    await event.save()
+                    await self._broadcast("diagnosis_started", event)
 
-            event.root_cause = diagnosis.get("root_cause")
-            event.log_summary = diagnosis.get("summary", "")
-            event.failure_category = FailureCategory(
-                diagnosis.get("failure_category", "unknown")
-            )
-            event.metadata["diagnosis"] = diagnosis
-            await self._append_timeline(
-                event,
-                "diagnosis_complete",
-                "Diagnosis completed",
-                details={"failure_category": diagnosis.get("failure_category", "unknown")},
-            )
-            await event.save()
-            await self._broadcast("diagnosis_complete", event, extra={"diagnosis": diagnosis})
+                    diagnosis = await self.diagnosis_agent.analyze(
+                        event_id=str(event.id),
+                        logs=event.raw_logs,
+                        repo=event.repo_full_name,
+                        branch=event.branch,
+                        commit_message=event.commit_message
+                    )
 
-            # === STEP 2: FIX GENERATION ===
-            event.status = PipelineStatus.FIX_PENDING
-            await self._append_timeline(
-                event,
-                "fix_generation_started",
-                "Fix generation started",
-            )
-            await event.save()
+                    event.root_cause = diagnosis.get("root_cause")
+                    event.log_summary = diagnosis.get("summary", "")
+                    event.failure_category = FailureCategory(
+                        diagnosis.get("failure_category", "unknown")
+                    )
+                    event.metadata["diagnosis"] = diagnosis
+                    diagnosis_span.set_attribute(
+                        "pipegenie.failure_category",
+                        diagnosis.get("failure_category", "unknown"),
+                    )
+                    diagnosis_span.set_attribute(
+                        "pipegenie.diagnosis_confidence",
+                        float(diagnosis.get("confidence", 0.0) or 0.0),
+                    )
+                    await self._append_timeline(
+                        event,
+                        "diagnosis_complete",
+                        "Diagnosis completed",
+                        details={"failure_category": diagnosis.get("failure_category", "unknown")},
+                    )
+                    await event.save()
+                    await self._broadcast("diagnosis_complete", event, extra={"diagnosis": diagnosis})
 
-            fix = await self.fixer_agent.generate_fix(
-                diagnosis=diagnosis,
-                repo=event.repo_full_name,
-                branch=event.branch,
-                raw_logs=event.raw_logs
-            )
+                # === STEP 2: FIX GENERATION ===
+                with tracer.start_as_current_span("orchestrator.fix_generation") as fix_span:
+                    event.status = PipelineStatus.FIX_PENDING
+                    await self._append_timeline(
+                        event,
+                        "fix_generation_started",
+                        "Fix generation started",
+                    )
+                    await event.save()
 
-            event.proposed_fix = fix.get("fix_description")
-            event.fix_script = fix.get("fix_script")
-            event.metadata["fix"] = fix
-            await self._append_timeline(
-                event,
-                "fix_generated",
-                "Fix generated",
-                details={"fix_type": fix.get("fix_type", "unknown")},
-            )
-            await event.save()
-            await self._broadcast("fix_generated", event, extra={"fix": fix})
+                    fix = await self.fixer_agent.generate_fix(
+                        diagnosis=diagnosis,
+                        repo=event.repo_full_name,
+                        branch=event.branch,
+                        raw_logs=event.raw_logs
+                    )
 
-            # === STEP 3: GUARDIAN RISK EVALUATION ===
-            risk = self.risk_evaluator.evaluate(
-                fix=fix,
-                diagnosis=diagnosis,
-                repo=event.repo_full_name,
-                branch=event.branch
-            )
+                    event.proposed_fix = fix.get("fix_description")
+                    event.fix_script = fix.get("fix_script")
+                    event.metadata["fix"] = fix
+                    fix_span.set_attribute("pipegenie.fix_type", fix.get("fix_type", "unknown"))
+                    await self._append_timeline(
+                        event,
+                        "fix_generated",
+                        "Fix generated",
+                        details={"fix_type": fix.get("fix_type", "unknown")},
+                    )
+                    await event.save()
+                    await self._broadcast("fix_generated", event, extra={"fix": fix})
 
-            event.risk_score = risk["score"]
-            event.risk_level = risk["level"]
-            event.metadata["risk"] = risk
-            await self._append_timeline(
-                event,
-                "risk_evaluated",
-                "Risk evaluated",
-                details={"risk_level": risk["level"], "risk_score": risk["score"]},
-            )
-            await event.save()
-            await self._broadcast("risk_evaluated", event, extra={"risk": risk})
+                # === STEP 3: GUARDIAN RISK EVALUATION ===
+                with tracer.start_as_current_span("orchestrator.risk_evaluation") as risk_span:
+                    risk = self.risk_evaluator.evaluate(
+                        fix=fix,
+                        diagnosis=diagnosis,
+                        repo=event.repo_full_name,
+                        branch=event.branch
+                    )
 
-            # === STEP 4: ALWAYS REQUIRE HUMAN APPROVAL ===
-            logger.info(
-                f"[Orchestrator] Routing fix to human approval (risk={risk['level']}, score={risk['score']})"
-            )
-            await self._request_approval(event, fix, risk)
+                    event.risk_score = risk["score"]
+                    event.risk_level = risk["level"]
+                    event.metadata["risk"] = risk
+                    risk_span.set_attribute("pipegenie.risk_level", risk["level"])
+                    risk_span.set_attribute("pipegenie.risk_score", float(risk["score"]))
+                    await self._append_timeline(
+                        event,
+                        "risk_evaluated",
+                        "Risk evaluated",
+                        details={"risk_level": risk["level"], "risk_score": risk["score"]},
+                    )
+                    await event.save()
+                    await self._broadcast("risk_evaluated", event, extra={"risk": risk})
+
+                # === STEP 4: ALWAYS REQUIRE HUMAN APPROVAL ===
+                logger.info(
+                    f"[Orchestrator] Routing fix to human approval (risk={risk['level']}, score={risk['score']})"
+                )
+                process_span.set_attribute("pipegenie.final_risk_level", risk["level"])
+                process_span.set_attribute("pipegenie.final_risk_score", float(risk["score"]))
+                await self._request_approval(event, fix, risk)
 
         except Exception as e:
             logger.error(f"[Orchestrator] Pipeline failed for {event.event_id}: {e}", exc_info=True)

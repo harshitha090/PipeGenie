@@ -17,6 +17,7 @@ from backend.models.fix_record import FixRecord
 from backend.routes import webhook, approvals, dashboard
 from backend.agents.orchestrator import AgentOrchestrator
 from backend.services.websocket_manager import WebSocketManager
+from backend.observability import setup_observability
 
 logging.basicConfig(
     level=logging.INFO,
@@ -73,6 +74,7 @@ app = FastAPI(
     version=settings.APP_VERSION,
     lifespan=lifespan
 )
+setup_observability(app)
 
 # CORS
 app.add_middleware(
