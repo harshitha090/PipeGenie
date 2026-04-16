@@ -14,21 +14,21 @@
 | Python | 3.11+ | [python.org](https://python.org) |
 | Node.js | 18+ | [nodejs.org](https://nodejs.org) |
 | MongoDB | 7.0 | `winget install MongoDB.Server` or [Atlas free tier](https://cloud.mongodb.com) |
-| Ollama | Latest | [ollama.com](https://ollama.com/download) |
+| Gemini API key | Latest | [aistudio.google.com](https://aistudio.google.com) |
 
 ---
 
-## 📦 Step 1 – Install Ollama + Mistral Model (FREE AI)
+## 📦 Step 1 – Configure Gemini (Default AI)
 
 ```powershell
-# 1. Download Ollama from https://ollama.com/download/windows
-# 2. After install, pull Mistral model (runs 100% locally, FREE)
-ollama pull mistral
-# Verify
-ollama run mistral "Say hello!"
+# 1. Create a Gemini API key at https://aistudio.google.com
+# 2. Add it to your .env file:
+# GEMINI_API_KEY=your_key_here
+# Optional model override:
+# GEMINI_MODEL=gemini-2.5-flash
 ```
 
-> **Why Ollama?** Runs Mistral 7B locally on your machine. No API keys needed. No cost. Works offline.
+> **Manual fallback (optional):** You can still use local Ollama + Mistral by setting `LLM_PROVIDER=ollama` and `LLM_MODEL=mistral`.
 
 ---
 
@@ -71,10 +71,21 @@ notepad .env
 **.env minimum config:**
 ```env
 MONGODB_URL=mongodb://localhost:27017   # or your Atlas URL
-USE_OLLAMA=true
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-2.5-flash
+GITHUB_TOKEN=                          # Add your token for real GitHub integration
+```
+
+Optional manual fallback:
+```env
+LLM_PROVIDER=ollama
 OLLAMA_BASE_URL=http://localhost:11434
 LLM_MODEL=mistral
-GITHUB_TOKEN=                          # Add your token for real GitHub integration
+
+# or use Mistral API manually
+LLM_PROVIDER=mistral
+MISTRAL_API_KEY=your_mistral_api_key_here
 ```
 
 ---
@@ -200,7 +211,7 @@ Copy `.github/workflows/ci-with-pipegenie.yml` to your target repo and add these
                │                              │
     ┌──────────▼──────────┐       ┌───────────▼──────────┐
     │   Diagnosis Agent    │       │    Fixer Agent        │
-    │   (Mistral + LC)    │──────▶│    (Mistral + LC)    │
+    │   (Gemini)          │──────▶│    (Gemini)          │
     │   Root cause AI     │       │   Script generation   │
     └─────────────────────┘       └───────────┬──────────┘
                                               │
@@ -280,8 +291,9 @@ PipeGenie learns from every failure:
 | Issue | Solution |
 |-------|----------|
 | MongoDB connection failed | Run `mongod` or use Atlas connection string |
-| Ollama not found | Install from ollama.com, then `ollama pull mistral` |
-| LLM timeout | Mistral 7B needs ~4GB RAM. Try `ollama pull mistral:7b-instruct-q4_0` (smaller) |
+| Gemini auth error | Ensure `GEMINI_API_KEY` is set in `.env` |
+| Ollama not found | Optional fallback only: install from ollama.com, then `ollama pull mistral` |
+| LLM timeout | If using local fallback, use a smaller model variant in Ollama |
 | ChromaDB error | Delete `./chroma_db` folder and restart |
 | Redis not available | OK – Redis is optional. System runs without it |
 | Port 8000 in use | Change port: `uvicorn backend.main:app --port 8001` |
@@ -290,7 +302,7 @@ PipeGenie learns from every failure:
 
 ## 🏆 Hackathon Talking Points
 
-1. **Real AI, not faked** – Mistral 7B actually reads and understands logs
+1. **Real AI, not faked** – Gemini analyzes and understands raw CI logs
 2. **Production-safe Guardian** – 5-factor risk scoring prevents dangerous auto-fixes
 3. **Learning system** – ChromaDB makes it smarter with every failure
 4. **Full observability** – WebSocket dashboard shows every decision in real-time

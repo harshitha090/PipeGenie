@@ -101,11 +101,20 @@ async def root():
 
 @app.get("/health")
 async def health():
+    llm_provider = (settings.LLM_PROVIDER or "").strip().lower()
+    llm_model = {
+        "gemini": settings.GEMINI_MODEL,
+        "mistral": settings.MISTRAL_MODEL,
+        "ollama": settings.LLM_MODEL,
+    }.get(llm_provider, settings.GEMINI_MODEL)
+
     return {
         "status": "healthy",
         "mongodb": "connected",
         "redis": "connected" if app.state.redis else "unavailable",
-        "ollama": settings.OLLAMA_BASE_URL if settings.USE_OLLAMA else "mistral-api"
+        "llm_provider": llm_provider or "gemini",
+        "llm_model": llm_model,
+        "llm_endpoint": settings.OLLAMA_BASE_URL if llm_provider == "ollama" else "managed-api",
     }
 
 

@@ -16,6 +16,7 @@ langchain==0.2.6
 langchain-core==0.2.10
 langchain-community==0.2.6
 langchain-mistralai==0.1.8
+google-genai==1.13.0
 
 # MilvusDB
 pymilvus==2.4.0
